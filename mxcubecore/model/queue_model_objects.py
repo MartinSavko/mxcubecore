@@ -460,7 +460,9 @@ class Sample(TaskNode):
         self.lims_location = _lims
         self.location = _lims
 
-        self.loc_str = str(self.lims_location[0]) + separator + str(self.lims_location[1])
+        self.loc_str = (
+            str(self.lims_location[0]) + separator + str(self.lims_location[1])
+        )
 
         if hasattr(lims_sample, "containerCode"):
             self.container_code = str(lims_sample.containerCode)
@@ -472,13 +474,12 @@ class Sample(TaskNode):
         else:
             self.diffraction_plan = lims_sample.get("diffractionPlan")
 
-        acronym =  self.crystals[0].protein_acronym
+        acronym = self.crystals[0].protein_acronym
         name = self.name
         if name and acronym:
             self.set_name("-".join([acronym, name]))
         else:
             self.set_name(name or acronym or "")
-
 
     def set_from_dict(self, p):
         self.code = p.get("code", "")
@@ -559,7 +560,7 @@ class Basket(TaskNode):
     def set_name(self, name):
         self.name = str(name)
         loc = self.location[0]
-        name = name.strip('%s: ' % loc)
+        name = name.strip("%s: " % loc)
         _name = name
         self.dewar_content.set_puck_name(int(loc), name)
         self.name = name
@@ -1326,6 +1327,38 @@ class XrayCentring2(TaskNode):
     def get_workflow_parameters(self):
         return self._workflow_parameters
 
+    def init_from_task_data(self, sample_model, params):
+        """Set parameters from task input dictionary.
+
+        sample_model is required as this may be called before the object is enqueued
+        params is a dictionary with structure determined by mxcubeweb usage
+        """
+
+        # Set path template
+        self.path_template.set_from_dict(params)
+        if params["prefix"]:
+            self.path_template.base_prefix = params["prefix"]
+        else:
+            self.path_template.base_prefix = HWR.beamline.session.get_default_prefix(
+                sample_model
+            )
+        self.path_template.num_files = 0
+        self.path_template.directory = os.path.join(
+            HWR.beamline.session.get_base_image_directory(), params.get("subdir", "")
+        )
+        self.path_template.process_directory = os.path.join(
+            HWR.beamline.session.get_base_process_directory(),
+            params.get("subdir", ""),
+        )
+
+        # Set parameters from params dict
+        if "name" in params:
+            self.set_name(params["name"])
+        if "motor_positions" in params:
+            self.set_motor_positions(params["motor_positions"])
+        if "grid_size" in params:
+            self.set_grid_size(params["grid_size"])
+
 
 class SampleCentring(TaskNode):
     """Manual 3 click centring
@@ -1538,7 +1571,7 @@ class PathTemplate(object):
         return prefix
 
     def get_image_file_name(self, suffix=None):
-        if self.precision != '0':
+        if self.precision != "0":
             template = "%s_%s_%%" + str(self.precision) + "d.%s"
         else:
             template = "%s_%s_%s"
@@ -1604,7 +1637,7 @@ class PathTemplate(object):
                 "PathTemplate (ALBA) - archive_directory is %s" % archive_directory
             )
         elif HWR.beamline.session.synchrotron_name == "SOLEIL":
-            archive_directory = self.directory.replace('RAW_DATA', 'ARCHIVE')
+            archive_directory = self.directory.replace("RAW_DATA", "ARCHIVE")
         else:
             directory = self.directory[len(PathTemplate.base_directory) :]
             folders = directory.split("/")
@@ -1879,7 +1912,9 @@ class CentredPosition(object):
             self.set_diffractometer_motor_names(list(motor_dict.keys()))
 
     def as_dict(self):
-        self.log.info(f"CentredPosition.DIFFRACTOMETER_MOTOR_NAMES {CentredPosition.DIFFRACTOMETER_MOTOR_NAMES}")
+        self.log.info(
+            f"CentredPosition.DIFFRACTOMETER_MOTOR_NAMES {CentredPosition.DIFFRACTOMETER_MOTOR_NAMES}"
+        )
 
         ad = {}
         try:
@@ -1888,6 +1923,7 @@ class CentredPosition(object):
                     ad[motor_name] = getattr(self, motor_name)
         except:
             import traceback
+
             traceback.print_exc()
         return ad
 
@@ -1909,8 +1945,7 @@ class CentredPosition(object):
     def __eq__(self, cpos):
         eq = []
         for i, motor_name in enumerate(CentredPosition.DIFFRACTOMETER_MOTOR_NAMES):
-
-            if not hasattr(cpos, motor_name) or not hasattr(self, motor_name) :
+            if not hasattr(cpos, motor_name) or not hasattr(self, motor_name):
                 continue
 
             self_pos = getattr(self, motor_name)
@@ -2058,6 +2093,9 @@ class GphlWorkflow(TaskNode):
         for tag in (
             "automation_mode",
             "init_spot_dir",
+            "decay_limit",
+            "characterisation_budget_fraction",
+            "maximum_dose_budget",
             "exposure_time",
             "image_width",
             "strategy_length",
@@ -2074,12 +2112,19 @@ class GphlWorkflow(TaskNode):
             "initial_strategy",
             "strategy_variant",
             "strategy_options",
+            "reference_reflection_files",
         ):
             summary[tag] = getattr(self, tag)
         summary["wavelengths"] = tuple(x.wavelength for x in self.wavelengths)
         summary["resolution"] = self.detector_setting.resolution
         summary["orgxy"] = self.detector_setting.orgxy
-        summary["strategy_variant"] = self.strategy_options.get("variant", "not set")
+        if not summary.get("strategy_variant"):
+            summary["strategy_variant"] = self.strategy_options.get(
+                "variant", "not set"
+            )
+        summary["detector_distance"] = self.detector_setting.axisSettings.get(
+            "Distance"
+        )
         summary["orientation_count"] = len(self.goniostat_translations)
         summary["characterisation_dose"] = self.characterisation_dose
         summary["dose_per_repetition"] = self.acquisition_dose
@@ -2093,8 +2138,11 @@ class GphlWorkflow(TaskNode):
 
     def set_from_dict(self, params_dict):
         for dict_item in params_dict.items():
-            if hasattr(self, dict_item[0]):
-                setattr(self, dict_item[0], dict_item[1])
+            setattr(self, dict_item[0], dict_item[1])
+            # if hasattr(self, dict_item[0]):
+            #     setattr(self, dict_item[0], dict_item[1])
+            # else:
+            #     print ('@~@~ WARNING no GPhL QMO attribute: %s' % dict_item[1])
 
     def set_pre_strategy_params(
         self,
@@ -2102,7 +2150,7 @@ class GphlWorkflow(TaskNode):
         crystal_classes=(),
         cell_parameters=(),
         resolution=None,
-        energy:float=None,
+        energy: float = None,
         strategy="",
         strategy_options=None,
         init_spot_dir=None,
@@ -2251,6 +2299,7 @@ class GphlWorkflow(TaskNode):
         if use_cell_for_processing is not None:
             self.use_cell_for_processing = use_cell_for_processing
         if reference_reflection_files:
+            # NB values must be cleaned and validated before passing
             self.reference_reflection_files = list(reference_reflection_files)
 
         # Processing macro
@@ -2328,8 +2377,8 @@ class GphlWorkflow(TaskNode):
         if skip_collection:
             self.skip_collection = True
 
-    def init_from_task_data(self, params: dict, sample_model: Sample|None = None):
-        """ Initialise model contents using a task paramete dictionary
+    def init_from_task_data(self, params: dict, sample_model: Sample | None = None):
+        """Initialise model contents using a task parameter dictionary
 
         Args:
             params: Parameter dictionary, values overeride SAmple parameters
@@ -2339,18 +2388,29 @@ class GphlWorkflow(TaskNode):
 
         """
 
+        # import statements here so that file is valid also if GPhL code not present
         from mxcubecore.HardwareObjects.Gphl import GphlMessages
+        from mxcubecore.HardwareObjects.Gphl.GphlWorkflow import (
+            clean_url,
+            validate_url,
+        )
 
         # handle test-from-file
         if self.automation_mode == "TEST_FROM_FILE":
             fname = os.getenv("GPHL_TEST_INPUT")
-            if os.path.isfile(fname):
+            if not fname:
+                raise ValueError(
+                    "TEST_FROM_FILE: GPHL_TEST_INPUT environment variable not set"
+                )
+            elif os.path.isfile(fname):
                 with open(fname, "r", encoding="utf-8") as fp0:
                     task = yaml.load(fp0)["task"]
                     print(task)
                     params.update(task["parameters"])
             else:
-                print("WARNING no GPHL_TEST_INPUT found. test using default values")
+                raise ValueError(
+                    f"TEST_FROM_FILE: GPHL_TEST_INPUT file '{fname}' not found"
+                )
 
         # For external workflow parameters (conf. Olof Svensson)
         dd1 = params.get("workflow_parameters")
@@ -2369,6 +2429,9 @@ class GphlWorkflow(TaskNode):
         new_acq_params = params.pop("auto_acq_parameters", [{}])
         ll1[0].update(new_acq_params[0])
         ll1[-1].update(new_acq_params[-1])
+        for dd1 in ll1:
+            if "use_dose" in dd1:
+                raise ValueError("Automation parameter 'use_dose' is not supported")
 
         strategy_variant = params.get("strategy_variant")
         if strategy_variant:
@@ -2376,9 +2439,11 @@ class GphlWorkflow(TaskNode):
 
         aimed_resolution = None
         energy = None
+        space_group = None
         # Set parameters from sample model, if passed
-        if sample_model is not None:
-            # Set crystal parameters from sample node
+        if sample_model and not self.automation_mode:
+            # Set crystal parameters from sample node.
+            # In automation mode this is the responsibility of the calling program
             crystal = sample_model.crystals[0]
             tpl = (
                 crystal.cell_a,
@@ -2393,14 +2458,14 @@ class GphlWorkflow(TaskNode):
             self.protein_acronym = crystal.protein_acronym
             space_group = crystal.space_group
 
-            # Set to current wavelength for now - nothing else available
-            wavelength = HWR.beamline.energy.get_wavelength()
-
             # Set parameters from diffraction plan
             plan = sample_model.diffraction_plan
             if plan:
                 # It is not clear if diffraction_plan is a dict or an object,
                 # and if so which kind
+                #
+                # override with plan energy if present
+                energy = getattr(plan, "energy", plan.get("energy")) or energy
                 # NB if 'val' is ever not None but zero we still want to skip it
                 tag = "radiationSensitivity"
                 val = getattr(plan, tag, plan.get(tag))
@@ -2410,30 +2475,27 @@ class GphlWorkflow(TaskNode):
                 aimed_resolution = getattr(plan, tag, plan.get(tag))
                 if val:
                     self.aimed_resolution = val
-                if self.automation_mode:
-                    tag = "exposureTime"
-                    val = getattr(plan, tag, plan.get(tag))
-                    if val:
-                        self.auto_acq_parameters[-1]["exposure_time"] = val
-                    tag = "oscillationRange"
-                    val = getattr(plan, tag, plan.get(tag))
-                    if val:
-                        self.auto_acq_parameters[-1]["image_width"] = val
-                    energy = getattr(plan, "energy", plan.get("energy"))
-                    if val:
-                        energy_limits = HWR.beamline.energy.get_limits()
-                        val = max(val, energy_limits[0])
-                        val = min(val, energy_limits[1])
-                        nrg1 = self.auto_acq_parameters[-1].get("energy")
-                        if not nrg1:
-                            self.auto_acq_parameters[-1]["energy"] = val
-                        nrg0 = self.auto_acq_parameters[0].get("energy")
-                        if nrg0:
-                            val = nrg0
-                        else:
-                            self.auto_acq_parameters[0]["energy"] = val
-                        wavelength = HWR.beamline.energy.calculate_wavelength(val)
-            base_prefix = HWR.beamline.session.get_default_prefix(sample_model)
+        base_prefix = HWR.beamline.session.get_default_prefix(sample_model)
+
+        # Override with params value
+        energy = params.pop("energy", energy)
+        if energy:
+            energy_limits = HWR.beamline.energy.get_limits()
+            energy = max(energy, energy_limits[0])
+            energy = min(energy, energy_limits[1])
+        else:
+            energy = HWR.beamline.energy.get_value()
+
+        if self.auto_acq_parameters[0].pop("energy", None):
+            raise Warning(
+                "task auto_acq_parameters[0]['energy'] is no longer used; ignored "
+            )
+        if self.auto_acq_parameters[1].pop("energy", None):
+            raise Warning(
+                "task auto_acq_parameters[1]['energy'] is no longer used; ignored "
+            )
+        self.auto_acq_parameters[0]["energy"] = energy
+        wavelength = HWR.beamline.energy.calculate_wavelength(energy)
 
         # Set sample-related parameters from task dictionary
         unit_cell = params.get("unit_cell")
@@ -2449,19 +2511,23 @@ class GphlWorkflow(TaskNode):
             if all(tpl):
                 self.cell_parameters = tpl
 
-        space_group = params.get("space_group", space_group)
-        if space_group:
-            self.space_group = crystal_symmetry.SPACEGROUP_MAP.get(space_group).name
-            self.input_space_group = self.space_group
-
         # Set use_cell_for_processing default
         self.use_cell_for_processing = False
-        if self.input_space_group:
-            # Only set use_cell_for_processing to True if spacegroup is set
-            self.use_cell_for_processing = params.pop("use_cell_for_processing", False)
+        crystal_classes = params.get("crystal_classes", ())
+        if crystal_classes:
+            self.crystal_classes = tuple(crystal_classes)
+        else:
+            space_group = params.get("space_group", space_group)
+            if space_group:
+                self.space_group = crystal_symmetry.SPACEGROUP_MAP.get(space_group).name
+                self.input_space_group = self.space_group
+                # Only set use_cell_for_processing to True if space_group is set
+                self.use_cell_for_processing = params.pop(
+                    "use_cell_for_processing", False
+                )
 
+        # NB if value is None the current resolution value is used.
         self.aimed_resolution = params.pop("aimed_resolution", aimed_resolution)
-        energy = params.pop("energy", energy)
 
         # Set attributes directly from params
         self.strategy_settings = HWR.beamline.gphl_workflow.workflow_strategies.get(
@@ -2486,11 +2552,29 @@ class GphlWorkflow(TaskNode):
             if value:
                 setattr(self, tag, value)
 
+        # Set forced total dose budget for automation, overriding budget determination
+        forced_dose_budget = params.get("forced_dose_budget")
+        if forced_dose_budget is not None:
+            for dd1 in self.auto_acq_parameters:
+                dd1["total_dose"] = forced_dose_budget
+
+        # Clean and validate reference_reflection_files
+        reffiles = []
+        for line in params.get("reference_reflection_files", ()):
+            url = clean_url(line)
+            if url:
+                if validate_url(url):
+                    reffiles.append(url)
+                else:
+                    raise ValueError("Invalid url string: %s" % url)
+        if reffiles:
+            self.reference_reflection_files = reffiles
+
         if "automation_mode" in params:
             self.automation_mode = params["automation_mode"]
 
         # Set automation switches and basic acquisition parameters
-        if new_acq_params[0].get("init_spot_dir"):
+        if params.get("init_spot_dir"):
             # Characterisation is pre-acquired
             if not self.automation_mode:
                 raise ValueError("init_spot_dir setting only valid in automation mode")
@@ -2505,9 +2589,7 @@ class GphlWorkflow(TaskNode):
             self.transmission = HWR.beamline.transmission.get_value()
 
         # Path template and prefixes
-        base_prefix = self.path_template.base_prefix = params.get(
-            "prefix", base_prefix
-        )
+        base_prefix = self.path_template.base_prefix = params.get("prefix", base_prefix)
         if base_prefix is None:
             raise ValueError("File prefix must be set for GPhL workflow")
         self.set_name(base_prefix)
